@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>琴房空调</title>
+<meta name="apple-mobile-web-app-title" content="琴房空调">
+<style>
+:root{color-scheme:light dark;--bg:#eef2f3;--card:#fff;--ink:#162024;--mute:#59686f;--line:#d5dde0;--acc:#0b6e7f;--on:#fff;--bad:#a83a2c}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1619;--card:#192226;--ink:#e6edef;--mute:#9aaab0;--line:#2c3a40;--acc:#5cc3d4;--on:#08252b;--bad:#f0937f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif}
+main{max-width:440px;margin:auto;padding:20px 16px calc(32px + env(safe-area-inset-bottom))}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+h1{font-size:20px;margin:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+button{font:inherit;min-height:44px;white-space:nowrap;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true],.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.mute{color:var(--mute);font-size:14px;margin:0}
+.bad{color:var(--bad)}
+#temp{display:flex;align-items:center;justify-content:space-between;margin:4px 0 12px}
+#temp button{width:56px;height:56px;font-size:26px;padding:0;border-radius:50%}
+#deg{font-size:64px;line-height:1.1;font-weight:600;font-variant-numeric:tabular-nums}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:4px 0 14px}
+.row button{padding:8px 0}
+#power{width:100%;min-height:54px;font-weight:600}
+#slots{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:block;font-size:14px;color:var(--mute);margin:10px 0 2px}
+input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+p{overflow-wrap:anywhere}
+/* iPad 横竖屏和电脑：左边遥控，右边状态 */
+@media(min-width:760px){
+  main{max-width:960px;padding-top:28px;display:grid;grid-template-columns:3fr 2fr;gap:0 16px;align-items:start}
+  header,#cfg,#status{grid-column:1/-1}
+  h1{font-size:24px}
+  #deg{font-size:80px}
+  #temp button{width:64px;height:64px}
+}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="ttl">琴房空调</h1><button id="gear" aria-expanded="false">连接设置</button></header>
+<form class="card" id="cfg" hidden>
+  <p class="mute">账号信息只保存在这台设备的浏览器里。</p>
+  <label for="name">页面标题（例如“302 琴房”，留空就是“琴房空调”）</label><input id="name" maxlength="20" autocomplete="off">
+  <label for="host">MQTT 服务器地址</label><input id="host" required autocapitalize="off" autocomplete="off" placeholder="例如 xxxx.emqxsl.cn">
+  <label for="port">WebSocket 端口（TLS）</label><input id="port" required inputmode="numeric" value="8084">
+  <label for="user">用户名</label><input id="user" autocapitalize="off" autocomplete="off">
+  <label for="pass">密码</label><input id="pass" type="password" autocomplete="off">
+  <label for="dev">设备 ID（在设备的设置页里看）</label><input id="dev" required autocapitalize="off" autocomplete="off">
+  <p style="margin:14px 0 0"><button class="main">保存并连接</button></p>
+</form>
+<p class="card" id="status" role="status">未连接</p>
+<section class="card" id="ctl" hidden>
+  <div id="full">
+    <div id="temp"><button id="dn" aria-label="降低温度">−</button><div id="deg">26°</div><button id="up" aria-label="升高温度">+</button></div>
+    <p class="mute">模式</p><div class="row" id="mode"></div>
+    <p class="mute">风速</p><div class="row" id="fan"></div>
+    <p class="mute">上下扫风</p><div class="row" id="swing"></div>
+    <button id="power">开机</button>
+  </div>
+  <div id="rawbox" hidden>
+    <div id="slots"></div>
+    <p class="mute" style="margin-top:12px">现在是“录制按键”模式：每个按键是录制时的一整套设置（开/关、模式、温度、风速），按下后空调会直接变成那一套，没法单独调温度或模式。想要别的组合，到琴房在设备的设置页里再录一个。</p>
+  </div>
+</section>
+<section class="card" id="facts" hidden>
+  <dl id="dl"></dl>
+  <p class="mute" style="margin-top:10px">“开/关”是设备最后发出的指令。红外没有回执，请看室温有没有变化来确认。</p>
+  <label for="ao">自动关机（分钟，0 表示不自动关）</label>
+  <div style="display:flex;gap:8px"><input id="ao" inputmode="numeric"><button id="aoset">保存</button></div>
+</section>
+</main>
+<script>
+// ---- 极简 MQTT 3.1.1 over WebSocket 客户端（只用 QoS 0），这样页面不依赖任何外部文件 ----
+class Mqtt {
+  constructor(url, opt) {
+    this.opt = opt; this.buf = new Uint8Array(0);
+    const ws = this.ws = new WebSocket(url, 'mqtt'); ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      const flags = 2 | (opt.user ? 0x80 : 0) | (opt.user && opt.pass ? 0x40 : 0);
+      const p = [Mqtt.str('MQTT'), [4, flags, 0, 60], Mqtt.str(opt.id)];
+      if (opt.user) { p.push(Mqtt.str(opt.user)); if (opt.pass) p.push(Mqtt.str(opt.pass)); }
+      this.send(0x10, p);
+    };
+    ws.onmessage = e => this.feed(new Uint8Array(e.data));
+    ws.onclose = () => { clearInterval(this.ping); opt.onclose(); };
+  }
+  static str(s) { const b = new TextEncoder().encode(s); return [b.length >> 8, b.length & 255, ...b]; }
+  send(head, parts) {
+    const body = parts.flatMap(x => [...x]), len = []; let n = body.length;
+    do { let b = n % 128; n = n >> 7; if (n) b |= 128; len.push(b); } while (n);
+    if (this.ws.readyState === 1) this.ws.send(new Uint8Array([head, ...len, ...body]));
+  }
+  subscribe(topics) { this.send(0x82, [[0, 1], ...topics.map(t => [...Mqtt.str(t), 0])]); }
+  publish(topic, text) { this.send(0x30, [Mqtt.str(topic), new TextEncoder().encode(text)]); }
+  close() { this.send(0xE0, []); this.ws.close(); }
+  feed(chunk) {
+    const b = new Uint8Array(this.buf.length + chunk.length); b.set(this.buf); b.set(chunk, this.buf.length);
+    let at = 0;
+    for (;;) {
+      let i = at + 1, len = 0, mul = 1, d;
+      do { if (i >= b.length) { this.buf = b.slice(at); return; } d = b[i++]; len += (d & 127) * mul; mul *= 128; } while (d & 128);
+      if (i + len > b.length) { this.buf = b.slice(at); return; }
+      this.packet(b[at], b.subarray(i, i + len)); at = i + len;
+    }
+  }
+  packet(head, p) {
+    const type = head >> 4;
+    if (type === 2) {
+      if (p[1] === 0) { this.ping = setInterval(() => this.send(0xC0, []), 30000); this.opt.onopen(); }
+      else { this.opt.onrefused(p[1]); }
+    } else if (type === 3) {
+      const n = p[0] << 8 | p[1], skip = (head >> 1 & 3) ? 2 : 0, td = new TextDecoder();
+      this.opt.onmessage(td.decode(p.subarray(2, 2 + n)), td.decode(p.subarray(2 + n + skip)));
+    }
+  }
+}
+
+const $ = id => document.getElementById(id);
+const KEY = 'piano-ac', MODES = { cool: '制冷', heat: '制热', dry: '除湿', fan: '送风', auto: '自动' },
+  FANS = { auto: '自动', low: '低', medium: '中', high: '高' }, SWING = { false: '关', true: '开' },
+  SLOTS = { on: '开机', off: '关机', s1: '按键 1', s2: '按键 2', s3: '按键 3', s4: '按键 4', s5: '按键 5', s6: '按键 6', s7: '按键 7', s8: '按键 8' };
+let cfg = null, mq = null, gen = 0, online = false, st = null, want = {}, waiting = null, timer = null, tempTimer = null, retry = 2000;
+try { cfg = JSON.parse(localStorage.getItem(KEY)); } catch {}
+
+function say(text, bad) { $('status').textContent = text; $('status').classList.toggle('bad', !!bad); }
+
+function connect() {
+  const g = ++gen; if (mq) mq.close();
+  online = false; st = null; render(); say('正在连接服务器…');
+  // 只有本机调试允许不加密
+  const scheme = /^(localhost|127\.0\.0\.1)$/.test(cfg.host) ? 'ws' : 'wss', base = 'acr/' + cfg.dev;
+  mq = new Mqtt(`${scheme}://${cfg.host}:${cfg.port}/mqtt`, {
+    id: 'web-' + crypto.getRandomValues(new Uint32Array(2)).join(''), user: cfg.user, pass: cfg.pass,
+    onopen() { if (g !== gen) return; retry = 2000; say('已连上服务器，等待设备…'); mq.subscribe([base + '/online', base + '/state']); },
+    onrefused(c) { if (g !== gen) return; gen++; say(c === 4 || c === 5 ? '用户名或密码不对' : '服务器拒绝连接，代码 ' + c, true); openCfg(true); },
+    onmessage(t, text) {
+      if (g !== gen) return;
+      if (t.endsWith('/online')) { online = text === '1'; if (online) send({ refresh: true }, true); render(); return; }
+      let s; try { s = JSON.parse(text); } catch { return; }
+      st = s;
+      if (waiting && s.cid === waiting) {
+        clearTimeout(timer); waiting = null; want = {};
+        say(s.msg ? s.msg : '设备已发出红外指令', !!s.msg);
+        render(true); return;
+      }
+      render();
+    },
+    onclose() { if (g !== gen) return; online = false; render(); say('连接断开，正在重连…', true); setTimeout(() => g === gen && connect(), retry); retry = Math.min(retry * 2, 30000); }
+  });
+}
+
+function send(cmd, quiet) {
+  const cid = Math.random().toString(36).slice(2, 10);
+  mq.publish('acr/' + cfg.dev + '/set', JSON.stringify({ ...cmd, cid }));
+  if (quiet) return;
+  waiting = cid; want = { ...want, ...cmd }; say('正在发送…'); render(true);
+  clearTimeout(timer);
+  timer = setTimeout(() => { waiting = null; want = {}; say('设备没有回应，指令可能没有执行', true); render(true); }, 8000);
+}
+
+const view = () => ({ ...(st ? st.ac : {}), ...want });
+function pick(box, map, key, conv) {
+  $(box).replaceChildren(...Object.entries(map).map(([v, t]) => {
+    const b = document.createElement('button'); b.textContent = t; b.dataset.v = v;
+    b.onclick = () => send({ [key]: conv ? conv(v) : v, power: true }); return b;
+  }));
+}
+pick('mode', MODES, 'mode'); pick('fan', FANS, 'fan'); pick('swing', SWING, 'swing', v => v === 'true');
+const hours = m => m < 120 ? m + ' 分钟' : m < 2880 ? (m / 60).toFixed(1) + ' 小时' : (m / 1440).toFixed(1) + ' 天';
+
+function render(keepStatus) {
+  const v = view(), ready = online && st, raw = v.profile === 'raw';
+  $('ctl').hidden = $('facts').hidden = !st;
+  document.querySelectorAll('#ctl button,#aoset').forEach(b => b.disabled = !ready);
+  if (!st) return;
+  if (!keepStatus && !waiting) {
+    if (online && st.hot) say(`设备温度过高（芯片 ${st.chip}°${st.room != null ? '，周围 ' + st.room + '°' : ''}），请尽快去琴房看看`, true);
+    else if (!online) say(st.hot ? '设备离线，离线前温度过高，请尽快去琴房看看' : st.bat && st.bat.low ? '设备离线。离线前电量很低，可能是没电了' : '设备离线。可能是校园网掉线了，需要到琴房重新登录', true);
+    else if (v.profile === 'none') say('设备在线，但还没设置空调品牌', true);
+    else if (st.msg) say(st.msg, st.msg !== '已超时自动关机');
+    else if (st.bat && st.bat.low) say(`设备电量低（约 ${st.bat.pct}%），请检查充电头有没有插好`, true);
+    else say('设备在线，' + (v.power ? '空调应为开机' : '空调应为关机'));
+  }
+  $('full').hidden = raw; $('rawbox').hidden = !raw;
+  $('deg').textContent = v.temp + '°';
+  for (const [box, key] of [['mode', 'mode'], ['fan', 'fan'], ['swing', 'swing']])
+    for (const b of $(box).children) b.setAttribute('aria-pressed', String(b.dataset.v === String(v[key])));
+  $('power').textContent = v.power ? '关机' : '开机'; $('power').classList.toggle('main', !v.power);
+  if (raw) {
+    const have = st.ac.slots || [];
+    $('slots').replaceChildren(...have.map(k => { const b = document.createElement('button'); b.textContent = (st.ac.names || {})[k] || SLOTS[k] || k; b.disabled = !ready; b.onclick = () => send({ slot: k }); return b; }));
+  }
+  const f = [];
+  f.push(['室温', st.room == null ? '无数据' : st.room + '°' + (st.room_at_on != null ? `（开机时 ${st.room_at_on}°）` : '')]);
+  if (st.hum != null) f.push(['湿度', st.hum + '%']);
+  if (st.chip != null) f.push(['设备芯片温度', st.chip + '°' + (st.chip_max != null ? `（最高 ${st.chip_max}°）` : '')]);
+  if (st.room_max != null) f.push(['周围最高温度', st.room_max + '°']);
+  if (st.bat) f.push(['电池', `约 ${st.bat.pct}%（${st.bat.v} V）`]);
+  if (st.off_in_min != null && st.ac.power) f.push(['自动关机', st.off_in_min + ' 分钟后']);
+  if (st.net.login_min != null) f.push(['本次校园网登录已维持', hours(st.net.login_min)]);
+  if (st.net.sessions) f.push(['以往每次维持', st.net.sessions.split(',').slice(-3).map(hours).join('、')]);
+  $('dl').replaceChildren(...f.flatMap(([a, b]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = b; return [t, d]; }));
+  if (document.activeElement !== $('ao')) $('ao').value = st.auto_off;
+}
+
+// 连按加减时合并成一条指令，避免空调嘀个不停
+function nudge(d) {
+  const t = Math.min(30, Math.max(16, view().temp + d)); want.temp = t; $('deg').textContent = t + '°';
+  clearTimeout(tempTimer); tempTimer = setTimeout(() => send({ temp: t, power: true }), 700);
+}
+$('dn').onclick = () => nudge(-1); $('up').onclick = () => nudge(1);
+$('power').onclick = () => { clearTimeout(tempTimer); const v = view(); send(v.power ? { power: false } : { power: true, mode: v.mode, temp: v.temp, fan: v.fan }); };
+$('aoset').onclick = () => send({ auto_off: Math.max(0, Math.min(720, parseInt($('ao').value) || 0)) });
+
+function openCfg(open) { $('cfg').hidden = !open; $('gear').setAttribute('aria-expanded', String(open)); }
+$('gear').onclick = () => openCfg($('cfg').hidden);
+const FIELDS = ['name', 'host', 'port', 'user', 'pass', 'dev'];
+if (cfg) FIELDS.forEach(k => $(k).value = cfg[k] ?? '');
+$('cfg').onsubmit = e => {
+  e.preventDefault(); cfg = {}; FIELDS.forEach(k => cfg[k] = k === 'pass' ? $(k).value : $(k).value.trim());
+  localStorage.setItem(KEY, JSON.stringify(cfg)); applyTitle(); openCfg(false); connect();
+};
+// 标题也会成为“添加到主屏幕”时图标下面的名字（改了标题要重新添加一次）
+function applyTitle() {
+  const t = (cfg && cfg.name) || '琴房空调';
+  $('ttl').textContent = document.title = t;
+  document.querySelector('meta[name=apple-mobile-web-app-title]').content = t;
+}
+applyTitle();
+cfg ? connect() : openCfg(true);
+</script>
+</body>
+</html>
