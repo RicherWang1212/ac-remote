@@ -16,7 +16,7 @@ h1{font-size:20px;margin:0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
 button{font:inherit;min-height:44px;white-space:nowrap;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:none;color:inherit;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
-button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button[aria-pressed=true],.main{background:var(--acc);border-color:var(--acc);color:var(--on)}
 .mute{color:var(--mute);font-size:14px;margin:0}
 .bad{color:var(--bad)}
@@ -28,13 +28,24 @@ button[aria-pressed=true],.main{background:var(--acc);border-color:var(--acc);co
 #power{width:100%;min-height:54px;font-weight:600}
 #slots{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 label{display:block;font-size:14px;color:var(--mute);margin:10px 0 2px}
-input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
+input,select{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:var(--mute)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 p{overflow-wrap:anywhere}
+h2{font-size:17px;margin:0}
+.head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.task{border-top:1px solid var(--line);padding:12px 0;margin-top:12px}
+.task .t{font-size:28px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums}
+.task.off .t,.task.off .what{opacity:.5}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#days{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}#days button{padding:8px 0}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#tform{border-top:1px solid var(--line);margin-top:12px;padding-top:4px}
+input[type=time]{min-height:48px;-webkit-appearance:none;appearance:none}
 /* iPad 横竖屏和电脑：左边遥控，右边状态 */
 @media(min-width:760px){
   main{max-width:960px;padding-top:28px;display:grid;grid-template-columns:3fr 2fr;gap:0 16px;align-items:start}
   header,#cfg,#status{grid-column:1/-1}
+  #sched{grid-row:span 20}   /* 定时列表很长时，左边的卡片照样紧挨着排 */
   h1{font-size:24px}
   #deg{font-size:80px}
   #temp button{width:64px;height:64px}
@@ -68,6 +79,24 @@ p{overflow-wrap:anywhere}
     <div id="slots"></div>
     <p class="mute" style="margin-top:12px">现在是“录制按键”模式：每个按键是录制时的一整套设置（开/关、模式、温度、风速），按下后空调会直接变成那一套，没法单独调温度或模式。想要别的组合，到琴房在设备的设置页里再录一个。</p>
   </div>
+</section>
+<section class="card" id="sched" hidden>
+  <div class="head"><h2>定时</h2><button id="tadd">添加定时</button></div>
+  <p class="mute bad" id="noclock" hidden>板子还没对好时间，定时暂时不会执行。它联网后会自动对时，一般一两分钟就好。</p>
+  <p class="mute" id="tnone" style="margin-top:8px">到点由琴房里的板子自己执行，不用开着手机。</p>
+  <form id="tform" hidden>
+    <label for="tt">时间（北京时间）</label><input id="tt" type="time" required value="07:00">
+    <label id="dl2">重复（都不选就是只执行一次）</label><div id="days" role="group" aria-labelledby="dl2"></div>
+    <label for="tact">做什么</label><select id="tact"></select>
+    <div class="three" id="tset">
+      <div><label for="tmode">模式</label><select id="tmode"></select></div>
+      <div><label for="ttemp">温度</label><select id="ttemp"></select></div>
+      <div><label for="tfan">风速</label><select id="tfan"></select></div>
+    </div>
+    <p class="mute" id="taoff" style="margin-top:10px"></p>
+    <div class="btns"><button class="main" id="tsave">保存定时</button><button type="button" id="tcancel">取消</button></div>
+  </form>
+  <div id="tlist"></div>
 </section>
 <section class="card" id="facts" hidden>
   <dl id="dl"></dl>
@@ -125,7 +154,7 @@ const $ = id => document.getElementById(id);
 const KEY = 'piano-ac', MODES = { cool: '制冷', heat: '制热', dry: '除湿', fan: '送风', auto: '自动' },
   FANS = { auto: '自动', low: '低', medium: '中', high: '高' }, SWING = { false: '关', true: '开' },
   SLOTS = { on: '开机', off: '关机', s1: '按键 1', s2: '按键 2', s3: '按键 3', s4: '按键 4', s5: '按键 5', s6: '按键 6', s7: '按键 7', s8: '按键 8' };
-let cfg = null, mq = null, gen = 0, online = false, st = null, want = {}, waiting = null, timer = null, tempTimer = null, retry = 2000;
+let cfg = null, mq = null, gen = 0, online = false, st = null, want = {}, waiting = null, okText = '', okThen = null, timer = null, tempTimer = null, retry = 2000;
 try { cfg = JSON.parse(localStorage.getItem(KEY)); } catch {}
 
 function say(text, bad) { $('status').textContent = text; $('status').classList.toggle('bad', !!bad); }
@@ -146,7 +175,8 @@ function connect() {
       st = s;
       if (waiting && s.cid === waiting) {
         clearTimeout(timer); waiting = null; want = {};
-        say(s.msg ? s.msg : '设备已发出红外指令', !!s.msg);
+        say(s.msg ? s.msg : okText, !!s.msg);
+        if (!s.msg && okThen) okThen();
         render(true); return;
       }
       render();
@@ -155,11 +185,13 @@ function connect() {
   });
 }
 
-function send(cmd, quiet) {
+function send(cmd, quiet, ok, then) {
   const cid = Math.random().toString(36).slice(2, 10);
   mq.publish('acr/' + cfg.dev + '/set', JSON.stringify({ ...cmd, cid }));
   if (quiet) return;
-  waiting = cid; want = { ...want, ...cmd }; say('正在发送…'); render(true);
+  waiting = cid; okText = ok || '设备已发出红外指令'; okThen = then || null;
+  if (!cmd.task) want = { ...want, ...cmd };
+  say('正在发送…'); render(true);
   clearTimeout(timer);
   timer = setTimeout(() => { waiting = null; want = {}; say('设备没有回应，指令可能没有执行', true); render(true); }, 8000);
 }
@@ -177,13 +209,14 @@ const hours = m => m < 120 ? m + ' 分钟' : m < 2880 ? (m / 60).toFixed(1) + ' 
 function render(keepStatus) {
   const v = view(), ready = online && st, raw = v.profile === 'raw';
   $('ctl').hidden = $('facts').hidden = !st;
-  document.querySelectorAll('#ctl button,#aoset').forEach(b => b.disabled = !ready);
+  $('sched').hidden = !(st && st.tasks);   // 旧版固件没有定时功能
+  document.querySelectorAll('#ctl button,#aoset,#tadd,#tsave').forEach(b => b.disabled = !ready);
   if (!st) return;
   if (!keepStatus && !waiting) {
     if (online && st.hot) say(`设备温度过高（芯片 ${st.chip}°${st.room != null ? '，周围 ' + st.room + '°' : ''}），请尽快去琴房看看`, true);
     else if (!online) say(st.hot ? '设备离线，离线前温度过高，请尽快去琴房看看' : st.bat && st.bat.low ? '设备离线。离线前电量很低，可能是没电了' : '设备离线。可能是校园网掉线了，需要到琴房重新登录', true);
     else if (v.profile === 'none') say('设备在线，但还没设置空调品牌', true);
-    else if (st.msg) say(st.msg, st.msg !== '已超时自动关机');
+    else if (st.msg) say(st.msg, !/^已超时自动关机$|的定时已执行$/.test(st.msg));
     else if (st.bat && st.bat.low) say(`设备电量低（约 ${st.bat.pct}%），请检查充电头有没有插好`, true);
     else say('设备在线，' + (v.power ? '空调应为开机' : '空调应为关机'));
   }
@@ -207,6 +240,7 @@ function render(keepStatus) {
   if (st.net.sessions) f.push(['以往每次维持', st.net.sessions.split(',').slice(-3).map(hours).join('、')]);
   $('dl').replaceChildren(...f.flatMap(([a, b]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = b; return [t, d]; }));
   if (document.activeElement !== $('ao')) $('ao').value = st.auto_off;
+  if (st.tasks) renderTasks(ready);
 }
 
 // 连按加减时合并成一条指令，避免空调嘀个不停
@@ -216,7 +250,65 @@ function nudge(d) {
 }
 $('dn').onclick = () => nudge(-1); $('up').onclick = () => nudge(1);
 $('power').onclick = () => { clearTimeout(tempTimer); const v = view(); send(v.power ? { power: false } : { power: true, mode: v.mode, temp: v.temp, fan: v.fan }); };
-$('aoset').onclick = () => send({ auto_off: Math.max(0, Math.min(720, parseInt($('ao').value) || 0)) });
+$('aoset').onclick = () => send({ auto_off: Math.max(0, Math.min(720, parseInt($('ao').value) || 0)) }, false, '自动关机时间已保存');
+
+// ---- 定时 ----
+const WD = ['日', '一', '二', '三', '四', '五', '六'], ORDER = [1, 2, 3, 4, 5, 6, 0];
+let editing = null, days = 0;       // editing：正在改第几条，null = 新增
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const hm = m => String(m / 60 | 0).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const slotText = k => (st.ac.names || {})[k] || SLOTS[k] || k;
+const daysText = d => d === 0 ? '只执行一次' : d === 127 ? '每天' : d === 62 ? '周一到周五' : d === 65 ? '周末' : '每周' + ORDER.filter(i => d >> i & 1).map(i => WD[i]).join('、');
+const actText = a => a.slot ? '按“' + slotText(a.slot) + '”' : !a.power ? '关机' : ['开机', MODES[a.mode], a.temp && a.temp + '°', a.fan && '风速' + FANS[a.fan]].filter(Boolean).join(' · ');
+const when = s => new Date(s * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+const RES = { 1: '已发出红外指令', 2: '没有成功', 3: '错过了（板子当时没电或时间没对好）', 4: '发送时板子重启了，不确定有没有成功' };
+
+function renderTasks(ready) {
+  $('noclock').hidden = !!st.clock;
+  $('tnone').hidden = st.tasks.length > 0;
+  $('tadd').hidden = !$('tform').hidden;
+  $('tlist').replaceChildren(...[...st.tasks].sort((a, b) => a.at - b.at).map(t => {
+    const d = el('div', null, 'task' + (t.on ? '' : ' off')), head = el('div', null, 'head'), name = hm(t.at) + ' ' + actText(t.act);
+    const btn = (text, fn, pressed) => { const b = el('button', text); b.disabled = !ready; b.onclick = fn; b.setAttribute('aria-label', text + '：' + name); if (pressed != null) b.setAttribute('aria-pressed', String(pressed)); return b; };
+    head.append(el('span', hm(t.at), 't'), btn(t.on ? '已开启' : '已停用', () => send({ task: { i: t.i, on: !t.on } }, false, t.on ? '定时已停用' : '定时已开启'), t.on));
+    const btns = el('div', null, 'btns');
+    btns.append(btn('现在试一下', () => send(t.act)), btn('修改', () => openTask(t)),
+      btn('删除', () => { if (confirm('删除这条定时吗？\n' + name)) send({ task: { i: t.i, del: true } }, false, '定时已删除', () => { if (editing === t.i) closeTask(); }); }));
+    d.append(head, el('div', actText(t.act), 'what'), el('p', daysText(t.days), 'mute'));
+    if (t.res) d.append(el('p', `上次 ${when(t.ran)}：${RES[t.res]}`, 'mute' + (t.res > 1 ? ' bad' : '')));
+    d.append(btns); return d;
+  }));
+}
+const opts = (id, list) => $(id).replaceChildren(...list.map(([v, t]) => new Option(t, v)));
+opts('tmode', Object.entries(MODES)); opts('tfan', Object.entries(FANS));
+opts('ttemp', Array.from({ length: 15 }, (_, i) => [i + 16, i + 16 + '°']));
+$('days').replaceChildren(...ORDER.map(i => { const b = el('button', WD[i]); b.type = 'button'; b.setAttribute('aria-label', '周' + WD[i]); b.onclick = () => { days ^= 1 << i; drawDays(); }; return b; }));
+function drawDays() { [...$('days').children].forEach((b, n) => b.setAttribute('aria-pressed', String(!!(days >> ORDER[n] & 1)))); }
+function actChanged() {
+  const v = $('tact').value; $('tset').hidden = v !== 'power1';
+  $('taoff').hidden = v === 'power0' || v === 'off' || !st.auto_off;
+  $('taoff').textContent = `开机 ${st.auto_off} 分钟后会自动关机，可以在下面“自动关机”里改。`;
+}
+$('tact').onchange = actChanged;
+function openTask(t) {
+  const raw = st.ac.profile === 'raw', a = t ? t.act : null, cur = st.ac;
+  editing = t ? t.i : null; days = t ? t.days : 0; drawDays();
+  opts('tact', raw ? (st.ac.slots || []).map(k => [k, slotText(k)]) : [['power1', '开机'], ['power0', '关机']]);
+  if (a) { const v = a.slot || (raw ? (a.power ? 'on' : 'off') : 'power' + +a.power); if ([...$('tact').options].some(o => o.value === v)) $('tact').value = v; }
+  $('tt').value = hm(t ? t.at : 420);
+  $('tmode').value = a && a.mode || cur.mode; $('ttemp').value = Math.round(a && a.temp || cur.temp); $('tfan').value = a && a.fan || cur.fan;
+  actChanged(); $('tform').hidden = false; $('tadd').hidden = true; $('tform').scrollIntoView({ block: 'nearest' });
+}
+function closeTask() { $('tform').hidden = true; $('tadd').hidden = false; editing = null; }
+$('tadd').onclick = () => openTask(null); $('tcancel').onclick = closeTask;
+$('tform').onsubmit = e => {
+  e.preventDefault();
+  const [h, m] = $('tt').value.split(':').map(Number), v = $('tact').value;
+  if (!v) return say('还没有录制按键，没法设定时', true);
+  const act = v === 'power1' ? { power: true, mode: $('tmode').value, temp: +$('ttemp').value, fan: $('tfan').value } : v === 'power0' ? { power: false } : { slot: v };
+  const task = { at: h * 60 + m, days, act, on: true }; if (editing != null) task.i = editing;
+  send({ task }, false, '定时已保存', closeTask);
+};
 
 function openCfg(open) { $('cfg').hidden = !open; $('gear').setAttribute('aria-expanded', String(open)); }
 $('gear').onclick = () => openCfg($('cfg').hidden);
